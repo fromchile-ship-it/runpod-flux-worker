@@ -1,6 +1,26 @@
+import sys
+import traceback
+
+print(f"Python: {sys.version}")
+
+try:
+    import diffusers
+    print(f"diffusers: {diffusers.__version__}")
+except Exception as e:
+    print(f"ERROR cargando diffusers: {e}")
+    traceback.print_exc()
+    sys.exit(1)
+
+try:
+    from diffusers import FluxPipeline
+    print("FluxPipeline importado OK")
+except Exception as e:
+    print(f"ERROR importando FluxPipeline: {type(e).__name__}: {e}")
+    traceback.print_exc()
+    sys.exit(1)
+
 import runpod
 import torch
-from diffusers import FluxPipeline
 import base64
 from io import BytesIO
 import os
@@ -13,7 +33,7 @@ pipe = None
 def load_model():
     global pipe
     print(f"Cargando modelo desde {MODEL_PATH}...")
-    pipe = DiffusersPipeline.from_pretrained(
+    pipe = FluxPipeline.from_pretrained(
         MODEL_PATH,
         torch_dtype=torch.bfloat16,
         local_files_only=True

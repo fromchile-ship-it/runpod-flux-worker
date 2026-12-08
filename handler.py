@@ -12,12 +12,6 @@ pipe = None
 
 def load_model():
     global pipe
-    # Debug: listar estructura del volumen
-    import glob
-    print("=== ESTRUCTURA /runpod-volume/ ===")
-    for item in sorted(glob.glob("/runpod-volume/**", recursive=True))[:60]:
-        print(item)
-    print("=== FIN ESTRUCTURA ===")
     print(f"Cargando modelo desde {MODEL_PATH}...")
     pipe = FluxPipeline.from_pretrained(
         MODEL_PATH,

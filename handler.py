@@ -33,15 +33,38 @@ pipe = None
 def load_model():
     global pipe
     print(f"Cargando modelo desde {MODEL_PATH}...")
-    pipe = FluxPipeline.from_pretrained(
-        MODEL_PATH,
-        torch_dtype=torch.bfloat16,
-        local_files_only=True
-    )
+
+    try:
+        pipe = FluxPipeline.from_pretrained(
+            MODEL_PATH,
+            torch_dtype=torch.bfloat16,
+            local_files_only=True,
+        )
+        print("Pipeline en memoria OK.")
+    except Exception as e:
+        print(f"ERROR en from_pretrained: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        sys.exit(1)
+
     if os.path.exists(LORA_PATH):
         print(f"Cargando LoRA desde {LORA_PATH}...")
-        pipe.load_lora_weights(LORA_PATH)
-    pipe.enable_model_cpu_offload()
+        try:
+            pipe.load_lora_weights(LORA_PATH)
+            print("LoRA OK.")
+        except Exception as e:
+            print(f"ERROR LoRA: {type(e).__name__}: {e}")
+            traceback.print_exc()
+            sys.exit(1)
+
+    print("Activando sequential CPU offload...")
+    try:
+        pipe.enable_sequential_cpu_offload()
+        print("Sequential CPU offload activado.")
+    except Exception as e:
+        print(f"ERROR cpu_offload: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        sys.exit(1)
+
     print("Modelo listo!")
 
 def handler(job):

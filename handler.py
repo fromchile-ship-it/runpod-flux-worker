@@ -1,9 +1,6 @@
 import runpod
 import torch
-try:
-    from diffusers import ChromaPipeline as DiffusersPipeline
-except ImportError:
-    from diffusers import FluxPipeline as DiffusersPipeline
+from diffusers import FluxPipeline
 import base64
 from io import BytesIO
 import os

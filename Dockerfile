@@ -3,7 +3,7 @@ FROM runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
 WORKDIR /app
 
 RUN pip install --no-cache-dir \
-    "git+https://github.com/huggingface/diffusers.git" \
+    git+https://github.com/huggingface/diffusers.git \
     "transformers==4.49.0" \
     "accelerate==1.2.0" \
     "safetensors==0.4.5" \

@@ -6,10 +6,10 @@ RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir \
     git+https://github.com/huggingface/diffusers.git \
-    "transformers==4.49.0" \
-    "accelerate==1.2.0" \
-    "safetensors==0.4.5" \
-    "tokenizers==0.21.0" \
+    "transformers>=4.44.0" \
+    "accelerate>=1.2.0" \
+    "safetensors>=0.4.0" \
+    "tokenizers>=0.20.0" \
     "runpod>=1.7.0" \
     "Pillow>=10.0.0" \
     "sentencepiece==0.2.0" \

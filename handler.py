@@ -1,6 +1,9 @@
 import runpod
 import torch
-from diffusers import FluxPipeline
+try:
+    from diffusers import ChromaPipeline as DiffusersPipeline
+except ImportError:
+    from diffusers import FluxPipeline as DiffusersPipeline
 import base64
 from io import BytesIO
 import os
@@ -13,7 +16,7 @@ pipe = None
 def load_model():
     global pipe
     print(f"Cargando modelo desde {MODEL_PATH}...")
-    pipe = FluxPipeline.from_pretrained(
+    pipe = DiffusersPipeline.from_pretrained(
         MODEL_PATH,
         torch_dtype=torch.bfloat16,
         local_files_only=True

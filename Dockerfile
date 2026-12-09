@@ -24,7 +24,8 @@ RUN pip install --no-cache-dir \
     "runpod>=1.7.0" \
     "Pillow>=10.0.0" \
     "sentencepiece==0.2.0" \
-    "protobuf>=3.20.0"
+    "protobuf>=3.20.0" \
+    "peft>=0.12.0"
 
 COPY handler.py .
 

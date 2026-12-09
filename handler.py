@@ -72,12 +72,12 @@ def load_model():
             traceback.print_exc()
             sys.exit(1)
 
-    print("Activando sequential CPU offload...")
+    print("Moviendo pipeline a CUDA...")
     try:
-        pipe.enable_sequential_cpu_offload()
-        print("Sequential CPU offload activado.")
+        pipe.to("cuda")
+        print("Pipeline en GPU OK.")
     except Exception as e:
-        print(f"ERROR cpu_offload: {type(e).__name__}: {e}")
+        print(f"ERROR .to(cuda): {type(e).__name__}: {e}")
         traceback.print_exc()
         sys.exit(1)
 

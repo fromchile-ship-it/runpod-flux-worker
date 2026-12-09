@@ -14,10 +14,10 @@ except Exception as e:
     sys.exit(1)
 
 try:
-    from diffusers import FluxPipeline
-    print("FluxPipeline importado OK")
+    from diffusers import ChromaPipeline
+    print("ChromaPipeline importado OK")
 except Exception as e:
-    print(f"ERROR importando FluxPipeline: {type(e).__name__}: {e}")
+    print(f"ERROR importando ChromaPipeline: {type(e).__name__}: {e}")
     traceback.print_exc()
     sys.exit(1)
 
@@ -37,7 +37,7 @@ def load_model():
     print(f"Cargando modelo desde {MODEL_PATH}...")
 
     try:
-        pipe = FluxPipeline.from_pretrained(
+        pipe = ChromaPipeline.from_pretrained(
             MODEL_PATH,
             torch_dtype=torch.bfloat16,
             local_files_only=True,

@@ -4,13 +4,16 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
-# ChromaPipeline exige torch>=2.6; instalar desde CUDA 12.4 wheel index
-# (también resuelve torchvision CUDA: 0.21.0 incluye el operador nms CUDA)
-RUN pip install --no-cache-dir \
+# ChromaPipeline exige torch>=2.6; --force-reinstall garantiza reemplazar el
+# torch 2.4.0 de la imagen base. Versiones exactas con sufijo +cu124.
+RUN pip install --no-cache-dir --upgrade --force-reinstall \
     --index-url https://download.pytorch.org/whl/cu124 \
-    "torch>=2.6.0" \
-    "torchvision>=0.21.0" \
-    "torchaudio>=2.6.0"
+    "torch==2.6.0+cu124" \
+    "torchvision==0.21.0+cu124" \
+    "torchaudio==2.6.0+cu124"
+
+# Verificación: falla el build si torch quedó en versión vieja
+RUN python -c "import torch; v=torch.__version__; assert v >= '2.6', f'torch {v} < 2.6 — upgrade falló'; print(f'OK build: torch {v}')"
 
 RUN pip install --no-cache-dir \
     git+https://github.com/huggingface/diffusers.git \

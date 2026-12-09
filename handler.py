@@ -4,6 +4,14 @@ import traceback
 print(f"Python: {sys.version}")
 
 try:
+    import torch
+    print(f"torch: {torch.__version__}")
+    print(f"CUDA available: {torch.cuda.is_available()}")
+except Exception as e:
+    print(f"ERROR cargando torch: {e}")
+    sys.exit(1)
+
+try:
     import torchvision
     print(f"torchvision: {torchvision.__version__}")
 except Exception as e:

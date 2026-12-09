@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir \
     git+https://github.com/huggingface/diffusers.git \
-    "transformers>=4.44.0" \
+    git+https://github.com/huggingface/transformers.git \
     "accelerate>=1.2.0" \
     "safetensors>=0.4.0" \
     "tokenizers>=0.20.0" \

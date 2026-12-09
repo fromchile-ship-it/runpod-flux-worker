@@ -5,6 +5,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir \
+    "torchvision==0.19.0" \
     git+https://github.com/huggingface/diffusers.git \
     git+https://github.com/huggingface/transformers.git \
     "accelerate>=1.2.0" \

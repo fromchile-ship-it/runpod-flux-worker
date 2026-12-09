@@ -5,7 +5,6 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir \
-    "torchvision==0.19.0" \
     git+https://github.com/huggingface/diffusers.git \
     git+https://github.com/huggingface/transformers.git \
     "accelerate>=1.2.0" \
@@ -15,6 +14,10 @@ RUN pip install --no-cache-dir \
     "Pillow>=10.0.0" \
     "sentencepiece==0.2.0" \
     "protobuf>=3.20.0"
+
+RUN pip install --no-cache-dir --force-reinstall \
+    --index-url https://download.pytorch.org/whl/cu124 \
+    "torchvision==0.19.0"
 
 COPY handler.py .
 

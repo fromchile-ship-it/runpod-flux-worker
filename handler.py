@@ -4,6 +4,12 @@ import traceback
 print(f"Python: {sys.version}")
 
 try:
+    import torchvision
+    print(f"torchvision: {torchvision.__version__}")
+except Exception as e:
+    print(f"torchvision no disponible: {e}")
+
+try:
     import diffusers
     print(f"diffusers: {diffusers.__version__}")
     _chroma_attrs = [x for x in dir(diffusers) if 'chroma' in x.lower() or 'Chroma' in x]

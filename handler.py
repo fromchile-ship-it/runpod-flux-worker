@@ -1,5 +1,6 @@
 import sys
 import traceback
+import time
 
 print(f"Python: {sys.version}")
 
@@ -72,34 +73,57 @@ def load_model():
             traceback.print_exc()
             sys.exit(1)
 
-    print("Moviendo pipeline a CUDA...")
+    # CPU offloading: mueve componentes a GPU solo cuando se necesitan.
+    # Cold start: ~2 min en vez de 8+ min con .to("cuda") completo.
+    print("Activando CPU offloading...")
     try:
-        pipe.to("cuda")
-        print("Pipeline en GPU OK.")
+        pipe.enable_model_cpu_offload()
+        print("CPU offloading activado OK.")
     except Exception as e:
-        print(f"ERROR .to(cuda): {type(e).__name__}: {e}")
+        print(f"ERROR enable_model_cpu_offload: {type(e).__name__}: {e}")
         traceback.print_exc()
         sys.exit(1)
 
     print("Modelo listo!")
 
 def handler(job):
-    job_input = job["input"]
-    seed = job_input.get("seed", None)
-    generator = torch.Generator("cuda").manual_seed(seed) if seed else None
+    try:
+        job_input = job["input"]
+        seed = job_input.get("seed", None)
+        generator = torch.Generator("cuda").manual_seed(seed) if seed else None
 
-    output = pipe(
-        prompt=job_input.get("prompt", ""),
-        width=job_input.get("width", 1024),
-        height=job_input.get("height", 1024),
-        num_inference_steps=job_input.get("num_inference_steps", 8),
-        guidance_scale=0,
-        joint_attention_kwargs={"scale": job_input.get("lora_scale", 0.9)},
-        generator=generator,
-    )
-    buffered = BytesIO()
-    output.images[0].save(buffered, format="JPEG", quality=90)
-    return {"image": base64.b64encode(buffered.getvalue()).decode("utf-8")}
+        prompt = job_input.get("prompt", "")
+        width = job_input.get("width", 1024)
+        height = job_input.get("height", 1024)
+        steps = job_input.get("num_inference_steps", 8)
+        lora_scale = job_input.get("lora_scale", 0.9)
+
+        print(f"Generando: '{prompt}' | {width}x{height} | steps={steps} | lora_scale={lora_scale}")
+        t0 = time.time()
+
+        output = pipe(
+            prompt=prompt,
+            width=width,
+            height=height,
+            num_inference_steps=steps,
+            guidance_scale=0,
+            joint_attention_kwargs={"scale": lora_scale},
+            generator=generator,
+        )
+
+        t1 = time.time()
+        print(f"Inferencia completada en {t1 - t0:.1f}s")
+
+        buffered = BytesIO()
+        output.images[0].save(buffered, format="JPEG", quality=90)
+        img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+        print(f"Imagen codificada: {len(img_b64) // 1024} KB (base64)")
+        return {"image": img_b64}
+
+    except Exception as e:
+        print(f"ERROR en handler: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        raise
 
 if __name__ == "__main__":
     load_model()

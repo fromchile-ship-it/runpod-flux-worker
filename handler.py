@@ -84,6 +84,15 @@ def load_model():
         traceback.print_exc()
         sys.exit(1)
 
+    # VAE tiling + slicing: procesa el decode en tiles para reducir peak de VRAM.
+    # Previene OOM durante el decode de imágenes grandes (1024x1024+).
+    try:
+        pipe.vae.enable_tiling()
+        pipe.vae.enable_slicing()
+        print("VAE tiling + slicing activados OK.")
+    except Exception as e:
+        print(f"WARN VAE tiling/slicing: {type(e).__name__}: {e}")
+
     print("Modelo listo!")
 
 def handler(job):

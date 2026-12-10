@@ -98,6 +98,23 @@ def load_model():
 def handler(job):
     try:
         job_input = job["input"]
+
+        # Acción de diagnóstico: lista el contenido del volumen
+        if job_input.get("action") == "list_volume":
+            import subprocess
+            result = subprocess.run(
+                ["find", "/runpod-volume", "-maxdepth", "4", "-type", "d"],
+                capture_output=True, text=True, timeout=30
+            )
+            sizes = subprocess.run(
+                ["du", "-sh", "--max-depth=3", "/runpod-volume"],
+                capture_output=True, text=True, timeout=30
+            )
+            return {
+                "dirs": result.stdout,
+                "sizes": sizes.stdout,
+            }
+
         seed = job_input.get("seed", None)
         generator = torch.Generator("cuda").manual_seed(seed) if seed else None
 

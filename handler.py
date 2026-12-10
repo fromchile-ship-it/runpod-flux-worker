@@ -98,7 +98,7 @@ def handler(job):
         generator=generator,
     )
     buffered = BytesIO()
-    output.images[0].save(buffered, format="PNG")
+    output.images[0].save(buffered, format="JPEG", quality=90)
     return {"image": base64.b64encode(buffered.getvalue()).decode("utf-8")}
 
 if __name__ == "__main__":

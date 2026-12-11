@@ -2,6 +2,8 @@ import sys
 import traceback
 import time
 import os
+import json
+import shutil
 
 # Redirigir caché HuggingFace al volumen ANTES de cualquier import de HF
 # El disco del contenedor solo tiene ~5GB; FLUX.1-dev pesa ~34GB
@@ -67,16 +69,32 @@ def load_model():
     else:
         print(f"Descargando {MODEL_ID} desde HuggingFace (~34GB) → {cache_dir} ...")
 
-    try:
-        pipe = FluxPipeline.from_pretrained(
-            MODEL_ID,
-            torch_dtype=torch.bfloat16,
-        )
-        print("Pipeline en memoria OK.")
-    except Exception as e:
-        print(f"ERROR en from_pretrained: {type(e).__name__}: {e}")
-        traceback.print_exc()
-        sys.exit(1)
+    for attempt in range(2):
+        try:
+            pipe = FluxPipeline.from_pretrained(
+                MODEL_ID,
+                torch_dtype=torch.bfloat16,
+            )
+            print("Pipeline en memoria OK.")
+            break
+        except json.JSONDecodeError as e:
+            if attempt == 0:
+                print(f"WARN: Caché corrupta detectada (JSONDecodeError: {e})")
+                print(f"Eliminando caché: {model_cache}")
+                shutil.rmtree(model_cache, ignore_errors=True)
+                xet_cache = os.path.join(cache_dir, "xet")
+                if os.path.exists(xet_cache):
+                    print(f"Eliminando xet cache: {xet_cache}")
+                    shutil.rmtree(xet_cache, ignore_errors=True)
+                print("Caché eliminada. Re-descargando modelo (~34GB)...")
+                continue
+            print(f"ERROR: from_pretrained falló tras 2 intentos: JSONDecodeError: {e}")
+            traceback.print_exc()
+            sys.exit(1)
+        except Exception as e:
+            print(f"ERROR en from_pretrained: {type(e).__name__}: {e}")
+            traceback.print_exc()
+            sys.exit(1)
 
     pipe.safety_checker = None
 

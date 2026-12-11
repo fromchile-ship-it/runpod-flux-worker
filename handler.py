@@ -38,6 +38,16 @@ MODEL_PATH = "/runpod-volume/models/flux/FLUX.1-dev"
 LORA_PATH = os.environ.get("LORA_PATH", "/runpod-volume/loras/liora_sol_lora_v1.safetensors")
 HF_TOKEN = os.environ.get("HF_TOKEN", None)
 
+if HF_TOKEN:
+    try:
+        from huggingface_hub import login
+        login(token=HF_TOKEN)
+        print(f"HuggingFace login OK (token length: {len(HF_TOKEN)})")
+    except Exception as e:
+        print(f"WARN HuggingFace login: {type(e).__name__}: {e}")
+else:
+    print("WARN: HF_TOKEN no está configurado — repos privados/gated fallarán")
+
 pipe = None
 
 def load_model():
@@ -58,7 +68,6 @@ def load_model():
             source,
             torch_dtype=torch.bfloat16,
             local_files_only=local_only,
-            token=HF_TOKEN,
         )
         print("Pipeline en memoria OK.")
     except Exception as e:

@@ -43,7 +43,9 @@ RUN pip install --no-cache-dir \
     "ftfy"
 
 RUN git clone https://github.com/ToTheBeginning/PuLID.git /app/PuLID && \
-    pip install --no-cache-dir -e /app/PuLID
+    pip install --no-cache-dir -r /app/PuLID/requirements.txt || true
+
+ENV PYTHONPATH="/app:${PYTHONPATH}"
 
 COPY handler.py .
 

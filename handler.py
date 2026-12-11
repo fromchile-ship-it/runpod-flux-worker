@@ -4,14 +4,19 @@ import time
 import os
 import json
 import shutil
+import base64
+from io import BytesIO
 
-# Redirigir caché HuggingFace al volumen ANTES de cualquier import de HF
-# El disco del contenedor solo tiene ~5GB; FLUX.1-dev pesa ~34GB
+# Redirigir cachés al volumen ANTES de cualquier import de HF/InsightFace
 os.environ["HF_HOME"] = "/runpod-volume/cache"
+os.environ["INSIGHTFACE_HOME"] = "/runpod-volume/models/insightface"
 os.makedirs("/runpod-volume/cache", exist_ok=True)
+os.makedirs("/runpod-volume/models/insightface", exist_ok=True)
+os.makedirs("/runpod-volume/models/pulid", exist_ok=True)
 
 print(f"Python: {sys.version}")
 print(f"HF_HOME: {os.environ.get('HF_HOME')}")
+print(f"INSIGHTFACE_HOME: {os.environ.get('INSIGHTFACE_HOME')}")
 
 try:
     import torch
@@ -24,12 +29,6 @@ except Exception as e:
 try:
     import diffusers
     print(f"diffusers: {diffusers.__version__}")
-except Exception as e:
-    print(f"ERROR cargando diffusers: {e}")
-    traceback.print_exc()
-    sys.exit(1)
-
-try:
     from diffusers import FluxPipeline
     print("FluxPipeline importado OK")
 except Exception as e:
@@ -38,12 +37,13 @@ except Exception as e:
     sys.exit(1)
 
 import runpod
-import base64
-from io import BytesIO
+from PIL import Image
 
 MODEL_ID = "black-forest-labs/FLUX.1-dev"
 LORA_PATH = os.environ.get("LORA_PATH", "/runpod-volume/loras/liora_sol_lora_v1.safetensors")
 HF_TOKEN = os.environ.get("HF_TOKEN", None)
+PULID_PATH = os.environ.get("PULID_PATH", "/runpod-volume/models/pulid/pulid_flux_v0.9.1.safetensors")
+REFERENCE_FACE_PATH = "/runpod-volume/loras/liora_sol_reference.jpg"
 
 if HF_TOKEN:
     try:
@@ -56,12 +56,12 @@ else:
     print("WARN: HF_TOKEN no está configurado — repos privados/gated fallarán")
 
 pipe = None
+pulid_pipe = None
+
 
 def load_model():
     global pipe
 
-    # HF_HOME apunta a /runpod-volume/cache → HF cachea aquí automáticamente.
-    # En la primera ejecución descarga ~34GB; las siguientes usan el caché del volumen.
     cache_dir = os.environ.get("HF_HOME", "/runpod-volume/cache")
     model_cache = os.path.join(cache_dir, "hub", "models--black-forest-labs--FLUX.1-dev")
     if os.path.exists(model_cache):
@@ -75,18 +75,12 @@ def load_model():
                 MODEL_ID,
                 torch_dtype=torch.bfloat16,
             )
-            print("Pipeline en memoria OK.")
+            print("Pipeline FLUX en memoria OK.")
             break
         except json.JSONDecodeError as e:
             if attempt == 0:
-                print(f"WARN: Caché corrupta detectada (JSONDecodeError: {e})")
-                print(f"Eliminando caché: {model_cache}")
+                print(f"WARN: Caché corrupta (JSONDecodeError: {e}) — eliminando y reintentando")
                 shutil.rmtree(model_cache, ignore_errors=True)
-                xet_cache = os.path.join(cache_dir, "xet")
-                if os.path.exists(xet_cache):
-                    print(f"Eliminando xet cache: {xet_cache}")
-                    shutil.rmtree(xet_cache, ignore_errors=True)
-                print("Caché eliminada. Re-descargando modelo (~34GB)...")
                 continue
             print(f"ERROR: from_pretrained falló tras 2 intentos: JSONDecodeError: {e}")
             traceback.print_exc()
@@ -110,6 +104,9 @@ def load_model():
     else:
         print(f"WARN: LoRA no encontrado en {LORA_PATH}")
 
+    # PuLID debe cargarse ANTES del CPU offloading
+    load_pulid()
+
     print("Activando CPU offloading...")
     try:
         pipe.enable_model_cpu_offload()
@@ -128,10 +125,37 @@ def load_model():
 
     print("Modelo listo!")
 
+
+def load_pulid():
+    global pulid_pipe
+
+    if not os.path.exists(PULID_PATH):
+        print(f"WARN: PuLID no encontrado en {PULID_PATH}")
+        print("       Para activarlo: descarga pulid_flux_v0.9.1.safetensors en /runpod-volume/models/pulid/")
+        return
+
+    try:
+        sys.path.insert(0, '/app/PuLID')
+        from pulid.pipeline_flux import PuLIDPipeline
+
+        print(f"Inicializando PuLID FLUX desde {PULID_PATH}...")
+        pulid_pipe = PuLIDPipeline(pipe, device='cuda', weight_dtype=torch.bfloat16)
+        pulid_pipe.load_pretrain(pretrain_path=PULID_PATH)
+        print("PuLID FLUX OK — consistencia facial activada.")
+    except ImportError as e:
+        print(f"WARN: PuLID ImportError: {e}")
+        pulid_pipe = None
+    except Exception as e:
+        print(f"WARN: Error cargando PuLID: {type(e).__name__}: {e}")
+        traceback.print_exc()
+        pulid_pipe = None
+
+
 def handler(job):
     try:
         job_input = job["input"]
 
+        # Diagnóstico del volumen
         if job_input.get("action") == "list_volume":
             import subprocess
             result = subprocess.run(
@@ -142,10 +166,29 @@ def handler(job):
                 ["du", "-sh", "--max-depth=3", "/runpod-volume"],
                 capture_output=True, text=True, timeout=30
             )
-            return {"dirs": result.stdout, "sizes": sizes.stdout}
+            return {
+                "dirs": result.stdout,
+                "sizes": sizes.stdout,
+                "pulid_model_exists": os.path.exists(PULID_PATH),
+                "pulid_loaded": pulid_pipe is not None,
+                "reference_face_exists": os.path.exists(REFERENCE_FACE_PATH),
+            }
 
+        # Guardar cara de referencia en el volumen
+        if job_input.get("action") == "save_reference_face":
+            img_b64 = job_input.get("image_b64", "")
+            if not img_b64:
+                return {"error": "Se requiere image_b64 con la imagen en base64"}
+            img_bytes = base64.b64decode(img_b64)
+            with open(REFERENCE_FACE_PATH, "wb") as f:
+                f.write(img_bytes)
+            size_kb = len(img_bytes) // 1024
+            print(f"Cara de referencia guardada: {REFERENCE_FACE_PATH} ({size_kb} KB)")
+            return {"saved": REFERENCE_FACE_PATH, "size_kb": size_kb}
+
+        # Parámetros de generación
         seed = job_input.get("seed", None)
-        generator = torch.Generator("cuda").manual_seed(seed) if seed else None
+        generator = torch.Generator("cuda").manual_seed(seed) if seed is not None else None
 
         prompt = job_input.get("prompt", "")
         width = job_input.get("width", 1024)
@@ -153,33 +196,95 @@ def handler(job):
         steps = job_input.get("num_inference_steps", 28)
         guidance = job_input.get("guidance_scale", 3.5)
         lora_scale = job_input.get("lora_scale", 0.9)
+        id_scale = job_input.get("id_scale", 0.8)
+        use_pulid = job_input.get("use_pulid", True)
 
-        print(f"Generando: '{prompt}' | {width}x{height} | steps={steps} | guidance={guidance} | lora_scale={lora_scale}")
+        # Cargar cara de referencia para PuLID
+        id_image = None
+        if use_pulid and pulid_pipe is not None:
+            ref_b64 = job_input.get("reference_face", None)
+            if ref_b64:
+                img_bytes = base64.b64decode(ref_b64)
+                id_image = Image.open(BytesIO(img_bytes)).convert("RGB")
+                print("Cara de referencia recibida desde request (base64)")
+            elif os.path.exists(REFERENCE_FACE_PATH):
+                id_image = Image.open(REFERENCE_FACE_PATH).convert("RGB")
+                print(f"Cara de referencia cargada desde volumen")
+            else:
+                print("WARN: Sin cara de referencia — usando generación estándar")
+
         t0 = time.time()
+        result_image = None
+        used_pulid = False
 
-        output = pipe(
-            prompt=prompt,
-            width=width,
-            height=height,
-            num_inference_steps=steps,
-            guidance_scale=guidance,
-            joint_attention_kwargs={"scale": lora_scale},
-            generator=generator,
-        )
+        if id_image is not None and pulid_pipe is not None:
+            print(f"[PuLID] '{prompt}' | {width}x{height} | steps={steps} | id_scale={id_scale}")
+            try:
+                output = pulid_pipe.generate(
+                    prompt=prompt,
+                    id_image=id_image,
+                    id_scale=id_scale,
+                    num_steps=steps,
+                    start_step=0,
+                    guidance=guidance,
+                    seed=seed if seed is not None else -1,
+                    true_cfg=1.0,
+                    timestep_to_start_cfg=1,
+                    neg_prompt="bad quality, low quality, blurry, distorted face",
+                    width=width,
+                    height=height,
+                )
+                # PuLID puede retornar PIL Image, lista de PIL, o tensor
+                if isinstance(output, list):
+                    result_image = output[0]
+                elif isinstance(output, Image.Image):
+                    result_image = output
+                elif hasattr(output, 'images'):
+                    result_image = output.images[0]
+                else:
+                    result_image = output
+                used_pulid = True
+                print("Generación PuLID OK")
+            except Exception as e:
+                print(f"WARN: PuLID falló ({type(e).__name__}: {e}) — fallback a estándar")
+                traceback.print_exc()
+                id_image = None
+
+        if result_image is None:
+            # Generación estándar sin PuLID
+            print(f"[Estándar] '{prompt}' | {width}x{height} | steps={steps} | guidance={guidance} | lora_scale={lora_scale}")
+            output = pipe(
+                prompt=prompt,
+                width=width,
+                height=height,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                joint_attention_kwargs={"scale": lora_scale},
+                generator=generator,
+            )
+            result_image = output.images[0]
 
         t1 = time.time()
-        print(f"Inferencia completada en {t1 - t0:.1f}s")
+        elapsed = round(t1 - t0, 1)
+        mode = "pulid" if used_pulid else "standard"
+        print(f"Inferencia completada en {elapsed}s | modo={mode}")
 
         buffered = BytesIO()
-        output.images[0].save(buffered, format="JPEG", quality=90)
+        result_image.save(buffered, format="JPEG", quality=90)
         img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
         print(f"Imagen codificada: {len(img_b64) // 1024} KB (base64)")
-        return {"image": img_b64}
+
+        return {
+            "image": img_b64,
+            "mode": mode,
+            "inference_time": elapsed,
+        }
 
     except Exception as e:
         print(f"ERROR en handler: {type(e).__name__}: {e}")
         traceback.print_exc()
         raise
+
 
 if __name__ == "__main__":
     load_model()

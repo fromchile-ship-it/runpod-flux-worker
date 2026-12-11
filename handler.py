@@ -3,7 +3,13 @@ import traceback
 import time
 import os
 
+# Redirigir caché HuggingFace al volumen ANTES de cualquier import de HF
+# El disco del contenedor solo tiene ~5GB; FLUX.1-dev pesa ~34GB
+os.environ["HF_HOME"] = "/runpod-volume/cache"
+os.makedirs("/runpod-volume/cache", exist_ok=True)
+
 print(f"Python: {sys.version}")
+print(f"HF_HOME: {os.environ.get('HF_HOME')}")
 
 try:
     import torch
@@ -34,7 +40,6 @@ import base64
 from io import BytesIO
 
 MODEL_ID = "black-forest-labs/FLUX.1-dev"
-MODEL_PATH = "/runpod-volume/models/flux/FLUX.1-dev"
 LORA_PATH = os.environ.get("LORA_PATH", "/runpod-volume/loras/liora_sol_lora_v1.safetensors")
 HF_TOKEN = os.environ.get("HF_TOKEN", None)
 
@@ -53,35 +58,25 @@ pipe = None
 def load_model():
     global pipe
 
-    if os.path.exists(MODEL_PATH) and os.listdir(MODEL_PATH):
-        print(f"Modelo encontrado en volumen: {MODEL_PATH}")
-        source = MODEL_PATH
-        local_only = True
+    # HF_HOME apunta a /runpod-volume/cache → HF cachea aquí automáticamente.
+    # En la primera ejecución descarga ~34GB; las siguientes usan el caché del volumen.
+    cache_dir = os.environ.get("HF_HOME", "/runpod-volume/cache")
+    model_cache = os.path.join(cache_dir, "hub", "models--black-forest-labs--FLUX.1-dev")
+    if os.path.exists(model_cache):
+        print(f"Modelo encontrado en caché del volumen: {model_cache}")
     else:
-        print(f"Modelo no está en volumen. Descargando {MODEL_ID} desde HuggingFace (~24GB)...")
-        os.makedirs(MODEL_PATH, exist_ok=True)
-        source = MODEL_ID
-        local_only = False
+        print(f"Descargando {MODEL_ID} desde HuggingFace (~34GB) → {cache_dir} ...")
 
     try:
         pipe = FluxPipeline.from_pretrained(
-            source,
+            MODEL_ID,
             torch_dtype=torch.bfloat16,
-            local_files_only=local_only,
         )
         print("Pipeline en memoria OK.")
     except Exception as e:
         print(f"ERROR en from_pretrained: {type(e).__name__}: {e}")
         traceback.print_exc()
         sys.exit(1)
-
-    if not local_only:
-        print(f"Guardando modelo en volumen para próximas cargas...")
-        try:
-            pipe.save_pretrained(MODEL_PATH)
-            print("Modelo guardado en volumen OK.")
-        except Exception as e:
-            print(f"WARN al guardar modelo: {type(e).__name__}: {e}")
 
     pipe.safety_checker = None
 

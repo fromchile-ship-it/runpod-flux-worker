@@ -1,6 +1,7 @@
 import sys
 import traceback
 import time
+import os
 
 print(f"Python: {sys.version}")
 
@@ -13,55 +14,67 @@ except Exception as e:
     sys.exit(1)
 
 try:
-    import torchvision
-    print(f"torchvision: {torchvision.__version__}")
-except Exception as e:
-    print(f"torchvision no disponible: {e}")
-
-try:
     import diffusers
     print(f"diffusers: {diffusers.__version__}")
-    _chroma_attrs = [x for x in dir(diffusers) if 'chroma' in x.lower() or 'Chroma' in x]
-    print(f"Clases Chroma en diffusers: {_chroma_attrs}")
 except Exception as e:
     print(f"ERROR cargando diffusers: {e}")
     traceback.print_exc()
     sys.exit(1)
 
 try:
-    from diffusers import ChromaPipeline
-    print("ChromaPipeline importado OK")
+    from diffusers import FluxPipeline
+    print("FluxPipeline importado OK")
 except Exception as e:
-    print(f"ERROR importando ChromaPipeline: {type(e).__name__}: {e}")
+    print(f"ERROR importando FluxPipeline: {type(e).__name__}: {e}")
     traceback.print_exc()
     sys.exit(1)
 
 import runpod
-import torch
 import base64
 from io import BytesIO
-import os
 
-MODEL_PATH = os.environ.get("MODEL_PATH", "/runpod-volume/models/chroma/Chroma1-HD")
+MODEL_ID = "black-forest-labs/FLUX.1-dev"
+MODEL_PATH = "/runpod-volume/models/flux/FLUX.1-dev"
 LORA_PATH = os.environ.get("LORA_PATH", "/runpod-volume/loras/liora_sol_lora_v1.safetensors")
+HF_TOKEN = os.environ.get("HF_TOKEN", None)
 
 pipe = None
 
 def load_model():
     global pipe
-    print(f"Cargando modelo desde {MODEL_PATH}...")
+
+    if os.path.exists(MODEL_PATH) and os.listdir(MODEL_PATH):
+        print(f"Modelo encontrado en volumen: {MODEL_PATH}")
+        source = MODEL_PATH
+        local_only = True
+    else:
+        print(f"Modelo no está en volumen. Descargando {MODEL_ID} desde HuggingFace (~24GB)...")
+        os.makedirs(MODEL_PATH, exist_ok=True)
+        source = MODEL_ID
+        local_only = False
 
     try:
-        pipe = ChromaPipeline.from_pretrained(
-            MODEL_PATH,
+        pipe = FluxPipeline.from_pretrained(
+            source,
             torch_dtype=torch.bfloat16,
-            local_files_only=True,
+            local_files_only=local_only,
+            token=HF_TOKEN,
         )
         print("Pipeline en memoria OK.")
     except Exception as e:
         print(f"ERROR en from_pretrained: {type(e).__name__}: {e}")
         traceback.print_exc()
         sys.exit(1)
+
+    if not local_only:
+        print(f"Guardando modelo en volumen para próximas cargas...")
+        try:
+            pipe.save_pretrained(MODEL_PATH)
+            print("Modelo guardado en volumen OK.")
+        except Exception as e:
+            print(f"WARN al guardar modelo: {type(e).__name__}: {e}")
+
+    pipe.safety_checker = None
 
     if os.path.exists(LORA_PATH):
         print(f"Cargando LoRA desde {LORA_PATH}...")
@@ -72,9 +85,9 @@ def load_model():
             print(f"ERROR LoRA: {type(e).__name__}: {e}")
             traceback.print_exc()
             sys.exit(1)
+    else:
+        print(f"WARN: LoRA no encontrado en {LORA_PATH}")
 
-    # CPU offloading: mueve componentes a GPU solo cuando se necesitan.
-    # Cold start: ~2 min en vez de 8+ min con .to("cuda") completo.
     print("Activando CPU offloading...")
     try:
         pipe.enable_model_cpu_offload()
@@ -84,8 +97,6 @@ def load_model():
         traceback.print_exc()
         sys.exit(1)
 
-    # VAE tiling + slicing: procesa el decode en tiles para reducir peak de VRAM.
-    # Previene OOM durante el decode de imágenes grandes (1024x1024+).
     try:
         pipe.vae.enable_tiling()
         pipe.vae.enable_slicing()
@@ -99,7 +110,6 @@ def handler(job):
     try:
         job_input = job["input"]
 
-        # Acción de diagnóstico: lista el contenido del volumen
         if job_input.get("action") == "list_volume":
             import subprocess
             result = subprocess.run(
@@ -110,10 +120,7 @@ def handler(job):
                 ["du", "-sh", "--max-depth=3", "/runpod-volume"],
                 capture_output=True, text=True, timeout=30
             )
-            return {
-                "dirs": result.stdout,
-                "sizes": sizes.stdout,
-            }
+            return {"dirs": result.stdout, "sizes": sizes.stdout}
 
         seed = job_input.get("seed", None)
         generator = torch.Generator("cuda").manual_seed(seed) if seed else None
@@ -121,10 +128,11 @@ def handler(job):
         prompt = job_input.get("prompt", "")
         width = job_input.get("width", 1024)
         height = job_input.get("height", 1024)
-        steps = job_input.get("num_inference_steps", 8)
+        steps = job_input.get("num_inference_steps", 28)
+        guidance = job_input.get("guidance_scale", 3.5)
         lora_scale = job_input.get("lora_scale", 0.9)
 
-        print(f"Generando: '{prompt}' | {width}x{height} | steps={steps} | lora_scale={lora_scale}")
+        print(f"Generando: '{prompt}' | {width}x{height} | steps={steps} | guidance={guidance} | lora_scale={lora_scale}")
         t0 = time.time()
 
         output = pipe(
@@ -132,7 +140,7 @@ def handler(job):
             width=width,
             height=height,
             num_inference_steps=steps,
-            guidance_scale=0,
+            guidance_scale=guidance,
             joint_attention_kwargs={"scale": lora_scale},
             generator=generator,
         )

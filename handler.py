@@ -139,8 +139,12 @@ def load_pulid():
         from pulid.pipeline_flux import PuLIDPipeline
 
         print(f"Inicializando PuLID FLUX desde {PULID_PATH}...")
-        pulid_pipe = PuLIDPipeline(pipe, device='cuda', weight_dtype=torch.bfloat16)
+        # PuLIDPipeline recibe el transformer (dit), no el pipeline completo
+        pulid_pipe = PuLIDPipeline(pipe.transformer, device='cuda', weight_dtype=torch.bfloat16)
         pulid_pipe.load_pretrain(pretrain_path=PULID_PATH)
+        # Imprimir métodos disponibles para diagnóstico
+        methods = [m for m in dir(pulid_pipe) if not m.startswith('_')]
+        print(f"PuLID métodos disponibles: {methods}")
         print("PuLID FLUX OK — consistencia facial activada.")
     except ImportError as e:
         print(f"WARN: PuLID ImportError: {e}")
@@ -220,29 +224,27 @@ def handler(job):
         if id_image is not None and pulid_pipe is not None:
             print(f"[PuLID] '{prompt}' | {width}x{height} | steps={steps} | id_scale={id_scale}")
             try:
-                output = pulid_pipe.generate(
+                generator = torch.Generator(device='cpu')
+                if seed is not None:
+                    generator.manual_seed(seed)
+
+                # 1. Extraer embedding facial con PuLID
+                id_embedding, uncond_id_embedding = pulid_pipe.get_id_embedding(id_image, cal_uncond=False)
+
+                # 2. Generar con FluxPipeline pasando embedding vía joint_attention_kwargs
+                output = pipe(
                     prompt=prompt,
-                    id_image=id_image,
-                    id_scale=id_scale,
-                    num_steps=steps,
-                    start_step=0,
-                    guidance=guidance,
-                    seed=seed if seed is not None else -1,
-                    true_cfg=1.0,
-                    timestep_to_start_cfg=1,
-                    neg_prompt="bad quality, low quality, blurry, distorted face",
                     width=width,
                     height=height,
+                    num_inference_steps=steps,
+                    guidance_scale=guidance,
+                    generator=generator,
+                    joint_attention_kwargs={
+                        'id_embedding': id_embedding,
+                        'scale': id_scale,
+                    },
                 )
-                # PuLID puede retornar PIL Image, lista de PIL, o tensor
-                if isinstance(output, list):
-                    result_image = output[0]
-                elif isinstance(output, Image.Image):
-                    result_image = output
-                elif hasattr(output, 'images'):
-                    result_image = output.images[0]
-                else:
-                    result_image = output
+                result_image = output.images[0]
                 used_pulid = True
                 print("Generación PuLID OK")
             except Exception as e:

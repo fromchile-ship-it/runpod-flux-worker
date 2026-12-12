@@ -37,6 +37,7 @@ except Exception as e:
     sys.exit(1)
 
 import runpod
+import numpy as np
 from PIL import Image
 
 MODEL_ID = "black-forest-labs/FLUX.1-dev"
@@ -253,7 +254,7 @@ def handler(job):
                     generator.manual_seed(seed)
 
                 # 1. Extraer embedding facial con PuLID
-                id_embedding, uncond_id_embedding = pulid_pipe.get_id_embedding(id_image, cal_uncond=False)
+                id_embedding, uncond_id_embedding = pulid_pipe.get_id_embedding(np.array(id_image), cal_uncond=False)
 
                 # 2. Generar con FluxPipeline pasando embedding vía joint_attention_kwargs
                 output = pipe(

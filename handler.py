@@ -135,6 +135,30 @@ def load_pulid():
         return
 
     try:
+        # Limpiar cache corrupta de EVA-CLIP antes de cargar PuLID
+        import shutil
+        hf_home = os.environ.get('HF_HOME', '/runpod-volume/cache')
+        eva_clip_dir = os.path.join(hf_home, 'hub', 'models--QuanSun--EVA-CLIP')
+        if os.path.exists(eva_clip_dir):
+            for root_d, dirs, files in os.walk(eva_clip_dir):
+                for fname in files:
+                    if fname.endswith('.pt'):
+                        fpath = os.path.join(root_d, fname)
+                        size = os.path.getsize(fpath)
+                        if size < 1_000_000_000:  # EVA-CLIP son ~1.7GB; <1GB = corrupto
+                            print(f"[PuLID] Eliminando EVA-CLIP corrupto: {fpath} ({size/1e6:.1f}MB)")
+                            os.remove(fpath)
+        # Limpiar cache alternativa en /root/.cache/clip si existe
+        for d in ['/root/.cache/clip', '/root/.cache/open_clip']:
+            if os.path.exists(d):
+                for root_d, dirs, files in os.walk(d):
+                    for fname in files:
+                        if fname.endswith('.pt'):
+                            fpath = os.path.join(root_d, fname)
+                            if os.path.getsize(fpath) < 1_000_000_000:
+                                print(f"[PuLID] Cache EVA-CLIP corrupto eliminado: {fpath}")
+                                os.remove(fpath)
+
         sys.path.insert(0, '/app/PuLID')
         from pulid.pipeline_flux import PuLIDPipeline
 

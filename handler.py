@@ -127,6 +127,42 @@ def load_model():
     print("Modelo listo!")
 
 
+PULID_EXPECTED_INJECTIONS = 20  # 10 bloques dobles (19, cada 2) + 10 simples (38, cada 4)
+pulid_state = {"id": None, "weight": 1.0, "idx": 0}
+
+
+def install_pulid_hooks(transformer, double_interval=2, single_interval=4):
+    """Replica en diffusers el forward de PuLID-FLUX (flux/model.py).
+
+    PuLIDPipeline solo cuelga pulid_ca en el transformer; quien lo usa es el forward
+    propio de FLUX de PuLID. El FluxTransformer2DModel de diffusers no lo conoce y
+    descarta 'id_embedding' en joint_attention_kwargs, así que se inyecta con hooks:
+    tras cada bloque doble i % 2 == 0 y cada bloque simple i % 4 == 0 se suma
+    id_weight * pulid_ca[k](id, hidden_states) (hidden_states = solo tokens de imagen).
+    """
+    def reset_hook(module, args):
+        pulid_state["idx"] = 0
+
+    def make_hook(i, interval):
+        def hook(module, args, kwargs, output):
+            if pulid_state["id"] is None or i % interval != 0:
+                return output
+            enc, hid = output
+            ca = transformer.pulid_ca[pulid_state["idx"]]
+            pulid_state["idx"] += 1
+            hid = hid + pulid_state["weight"] * ca(pulid_state["id"], hid)
+            return enc, hid
+        return hook
+
+    transformer.register_forward_pre_hook(reset_hook)
+    for i, block in enumerate(transformer.transformer_blocks):
+        block.register_forward_hook(make_hook(i, double_interval), with_kwargs=True)
+    for i, block in enumerate(transformer.single_transformer_blocks):
+        block.register_forward_hook(make_hook(i, single_interval), with_kwargs=True)
+    print(f"PuLID hooks instalados: {len(transformer.transformer_blocks)} dobles + "
+          f"{len(transformer.single_transformer_blocks)} simples, pulid_ca={len(transformer.pulid_ca)}")
+
+
 def load_pulid():
     global pulid_pipe
 
@@ -167,6 +203,7 @@ def load_pulid():
         # PuLIDPipeline recibe el transformer (dit), no el pipeline completo
         pulid_pipe = PuLIDPipeline(pipe.transformer, device='cuda', weight_dtype=torch.bfloat16)
         pulid_pipe.load_pretrain(pretrain_path=PULID_PATH)
+        install_pulid_hooks(pipe.transformer)
         # Imprimir métodos disponibles para diagnóstico
         methods = [m for m in dir(pulid_pipe) if not m.startswith('_')]
         print(f"PuLID métodos disponibles: {methods}")
@@ -256,20 +293,28 @@ def handler(job):
                 # 1. Extraer embedding facial con PuLID
                 id_embedding, uncond_id_embedding = pulid_pipe.get_id_embedding(np.array(id_image), cal_uncond=False)
 
-                # 2. Generar con FluxPipeline pasando embedding vía joint_attention_kwargs
-                output = pipe(
-                    prompt=prompt,
-                    width=width,
-                    height=height,
-                    num_inference_steps=steps,
-                    guidance_scale=guidance,
-                    generator=generator,
-                    joint_attention_kwargs={
-                        'id_embedding': id_embedding,
-                        'scale': id_scale,
-                    },
-                )
+                # 2. Generar con FluxPipeline; los hooks de PuLID leen el embedding de pulid_state
+                #    ('scale' en joint_attention_kwargs es la escala de la LoRA, no la de PuLID)
+                pulid_state["id"] = id_embedding
+                pulid_state["weight"] = id_scale
+                pulid_state["idx"] = 0
+                try:
+                    output = pipe(
+                        prompt=prompt,
+                        width=width,
+                        height=height,
+                        num_inference_steps=steps,
+                        guidance_scale=guidance,
+                        generator=generator,
+                        joint_attention_kwargs={"scale": lora_scale},
+                    )
+                finally:
+                    injected = pulid_state["idx"]
+                    pulid_state["id"] = None
                 result_image = output.images[0]
+                print(f"PuLID inyecciones en el último paso: {injected} (esperado {PULID_EXPECTED_INJECTIONS})")
+                if injected != PULID_EXPECTED_INJECTIONS:
+                    raise RuntimeError(f"PuLID no se aplicó completo: {injected}/{PULID_EXPECTED_INJECTIONS} inyecciones")
                 used_pulid = True
                 print("Generación PuLID OK")
             except Exception as e:

@@ -49,6 +49,6 @@ RUN pip install --no-cache-dir \
 
 ENV PYTHONPATH="/app:${PYTHONPATH}"
 
-COPY handler.py .
+COPY handler.py skin_postprocess.py ./
 
 CMD ["python", "-u", "handler.py"]

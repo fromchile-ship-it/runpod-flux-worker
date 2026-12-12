@@ -127,6 +127,7 @@ def load_model():
     print("Modelo listo!")
 
 
+EVA_CLIP_MIN_BYTES = 100_000_000  # bajo esto el .pt está vacío o truncado (el válido pesa ~856MB)
 PULID_EXPECTED_INJECTIONS = 20  # 10 bloques dobles (19, cada 2) + 10 simples (38, cada 4)
 pulid_state = {"id": None, "weight": 1.0, "idx": 0}
 
@@ -163,6 +164,29 @@ def install_pulid_hooks(transformer, double_interval=2, single_interval=4):
           f"{len(transformer.single_transformer_blocks)} simples, pulid_ca={len(transformer.pulid_ca)}")
 
 
+def aplicar_posproceso_piel(image, nivel):
+    """Suaviza brillo/nitidez de la piel con grano fino. Nunca rompe la generación: ante
+    cualquier problema devuelve la imagen original y el motivo."""
+    try:
+        detector = getattr(pulid_pipe, "app", None) if pulid_pipe is not None else None
+        if detector is None:
+            return image, "omitido (sin detector facial)"
+        from skin_postprocess import suavizar_piel
+        bgr = np.array(image.convert("RGB"))[:, :, ::-1].copy()
+        faces = detector.get(bgr)
+        if not faces:
+            return image, "omitido (no se detectó rostro)"
+        face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        out, info = suavizar_piel(image, face.bbox, nivel)
+        if not info.get("aplicado"):
+            return image, f"omitido ({info.get('motivo')})"
+        return out, nivel
+    except Exception as e:
+        print(f"WARN: posproceso de piel falló ({type(e).__name__}: {e}) — se entrega sin posproceso")
+        traceback.print_exc()
+        return image, "omitido (error)"
+
+
 def load_pulid():
     global pulid_pipe
 
@@ -182,7 +206,7 @@ def load_pulid():
                     if fname.endswith('.pt'):
                         fpath = os.path.join(root_d, fname)
                         size = os.path.getsize(fpath)
-                        if size < 1_000_000_000:  # EVA-CLIP son ~1.7GB; <1GB = corrupto
+                        if size < EVA_CLIP_MIN_BYTES:  # EVA02-CLIP-L-336 válido pesa ~856MB; vacío/truncado = corrupto
                             print(f"[PuLID] Eliminando EVA-CLIP corrupto: {fpath} ({size/1e6:.1f}MB)")
                             os.remove(fpath)
         # Limpiar cache alternativa en /root/.cache/clip si existe
@@ -192,7 +216,7 @@ def load_pulid():
                     for fname in files:
                         if fname.endswith('.pt'):
                             fpath = os.path.join(root_d, fname)
-                            if os.path.getsize(fpath) < 1_000_000_000:
+                            if os.path.getsize(fpath) < EVA_CLIP_MIN_BYTES:
                                 print(f"[PuLID] Cache EVA-CLIP corrupto eliminado: {fpath}")
                                 os.remove(fpath)
 
@@ -264,6 +288,12 @@ def handler(job):
         lora_scale = job_input.get("lora_scale", 0.9)
         id_scale = job_input.get("id_scale", 0.8)
         use_pulid = job_input.get("use_pulid", True)
+        # Posproceso de piel: "suave" (por defecto), "media" o "off"
+        postprocess = job_input.get("postprocess", "suave")
+        if postprocess in (False, None, "off", "none", ""):
+            postprocess = "off"
+        elif postprocess not in ("suave", "media"):
+            return {"error": f"postprocess inválido: {postprocess!r} (usa 'suave', 'media' u 'off')"}
 
         # Cargar cara de referencia para PuLID
         id_image = None
@@ -341,6 +371,11 @@ def handler(job):
         mode = "pulid" if used_pulid else "standard"
         print(f"Inferencia completada en {elapsed}s | modo={mode}")
 
+        skin_result = "off"
+        if postprocess != "off":
+            result_image, skin_result = aplicar_posproceso_piel(result_image, postprocess)
+            print(f"Posproceso de piel: {skin_result}")
+
         buffered = BytesIO()
         result_image.save(buffered, format="JPEG", quality=90)
         img_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
@@ -349,6 +384,7 @@ def handler(job):
         return {
             "image": img_b64,
             "mode": mode,
+            "skin_postprocess": skin_result,
             "inference_time": elapsed,
         }
 
